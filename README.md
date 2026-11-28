@@ -491,7 +491,7 @@ Omit the `headers` block only when you run with `WHATSAPP_MCP_HTTP_NO_AUTH=true`
 | `delete_message` | send | Delete an own message for everyone within 48 hours. Requires an explicit user request. |
 | `send_message` | send | Send a text message. |
 | `post_status` | send | Post one 24-hour WhatsApp story immediately and irreversibly, only on explicit request. Image (JPEG/PNG/WebP) or video from outbox/downloads; optional caption (4096 characters), maximum 64 MiB. Uses WhatsApp status privacy, bypasses the chat allowlist, and shares send rate limits and the 10-minute retry window. No recipient; not profile About text. |
-| `upload_outbox_file` | write (local, no WhatsApp send) | Write base64 content to an outbox file, up to 64 MiB. |
+| `upload_outbox_file` | write (local, no WhatsApp send) | Write base64 `content_base64` to `filename` (letters, digits, `-_.`, no paths or hidden names) in the outbox, atomically, mode 0600, up to 64 MiB decoded. `overwrite` defaults to false. Returns absolute `path`, `size` and `sha256`. Sends nothing to WhatsApp. |
 | `send_file` | send | Send a file from the outbox or download directory, with an optional caption. Maximum 64 MiB. |
 | `status_views` | read | List own Status posts and unique viewers. Optional `message_id` or RFC3339 `since`; defaults to the last 48 hours. Only views received after this feature is running are stored. |
 | `connection_status` | status | Report connection state, pairing, send settings, rate limits, and the address-book sync state (`contact_sync`, counts only). |
@@ -499,7 +499,7 @@ Omit the `headers` block only when you run with `WHATSAPP_MCP_HTTP_NO_AUTH=true`
 | `resync_contacts` | status | Ask WhatsApp to send the address book (saved contact names) and chat settings to this linked device again, in the background. Sends no message. |
 
 `send_message`, `send_file`, `post_status`, `edit_message` and `delete_message` are registered only when `WHATSAPP_MCP_SEND_ENABLED`
-is `true`. `upload_outbox_file` is registered regardless of `WHATSAPP_MCP_SEND_ENABLED` and is not affected by the allowlist or send rate limits. The HTTP transport limits request bodies to 4 MiB, including base64 and JSON.
+is `true`. With sending disabled, the server exposes the read and status tools only. `upload_outbox_file` is registered regardless of `WHATSAPP_MCP_SEND_ENABLED` and is not affected by the allowlist or send rate limits; the HTTP transport accepts request bodies up to 96 MiB so a 64 MiB file fits as base64.
 
 `send_message`, `send_file` and `post_status` carry this warning in their descriptions:
 

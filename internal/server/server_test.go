@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -143,6 +144,34 @@ func rawPost(t *testing.T, url, host, auth, body string) (*http.Response, string
 	return resp, string(data)
 }
 
+func TestHTTPHandlerLargeRequestRequiresAuthentication(t *testing.T) {
+	handler := server.NewHTTPHandler(mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil), testToken)
+	body := strings.TrimSuffix(initializeReq, "}") + `,"padding":"` + strings.Repeat("a", 5<<20) + `"}`
+
+	for _, tt := range []struct {
+		name string
+		auth string
+		want int
+	}{
+		{name: "authenticated", auth: "Bearer " + testToken, want: http.StatusOK},
+		{name: "unauthenticated", want: http.StatusUnauthorized},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			if tt.auth != "" {
+				req.Header.Set("Authorization", tt.auth)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tt.want, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestListenRejectsNonLoopbackAndMalformedAddresses(t *testing.T) {
 	tests := []struct {
 		name string
@@ -226,8 +255,8 @@ func TestNewMCPServerAdvertisesIdentityAndTools(t *testing.T) {
 		t.Fatalf("instructions = %q, want the send safety guidance", instr)
 	}
 	list, err := cs.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 14 {
-		t.Fatalf("tools = %d (err=%v), want 14", len(list.Tools), err)
+	if err != nil || len(list.Tools) != 15 {
+		t.Fatalf("tools = %d (err=%v), want 15", len(list.Tools), err)
 	}
 }
 
@@ -560,8 +589,8 @@ func TestStdioClientSessionAndEveryOutputLineIsJSONRPC(t *testing.T) {
 	}
 
 	list, err := cs.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 14 {
-		t.Fatalf("tools/list = %d tools (err=%v), want 14", len(list.Tools), err)
+	if err != nil || len(list.Tools) != 15 {
+		t.Fatalf("tools/list = %d tools (err=%v), want 15", len(list.Tools), err)
 	}
 	ok, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "connection_status", Arguments: map[string]any{}})
 	if err != nil || ok.IsError {
@@ -632,7 +661,7 @@ func TestStdioRawJSONRPCLinesProduceOnlyJSONRPCOutput(t *testing.T) {
 	list := readResponse()
 	result, _ := list["result"].(map[string]any)
 	toolList, _ := result["tools"].([]any)
-	if list["id"] != float64(2) || len(toolList) != 14 {
+	if list["id"] != float64(2) || len(toolList) != 15 {
 		t.Fatalf("tools/list response = %v", list)
 	}
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_chats","arguments":{"limit":999}}}`)

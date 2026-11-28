@@ -331,12 +331,12 @@ func listTools(t *testing.T, e *env) map[string]*mcp.Tool {
 	return byName
 }
 
-func TestListToolsWithSendEnabledExposesAllFourteenTools(t *testing.T) {
+func TestListToolsWithSendEnabledExposesAllFifteenTools(t *testing.T) {
 	e := newEnv(t)
 	got := listTools(t, e)
 
 	want := []string{
-		"list_chats", "search_contacts", "list_messages", "get_message_context", "download_media",
+		"list_chats", "search_contacts", "list_messages", "get_message_context", "download_media", "upload_outbox_file",
 		"send_message", "send_file", "post_status", "edit_message", "delete_message", "connection_status", "show_pairing_qr", "resync_contacts", "status_views",
 	}
 	names := make([]string, 0, len(got))
@@ -354,8 +354,8 @@ func TestListToolsWithSendDisabledOmitsSendTools(t *testing.T) {
 	e := newEnv(t, withSendDisabled)
 	got := listTools(t, e)
 
-	if len(got) != 9 {
-		t.Fatalf("got %d tools, want 9: %v", len(got), got)
+	if len(got) != 10 {
+		t.Fatalf("got %d tools, want 10: %v", len(got), got)
 	}
 	for _, name := range []string{"send_message", "send_file", "post_status", "edit_message", "delete_message"} {
 		if _, present := got[name]; present {
@@ -412,6 +412,7 @@ func TestEveryInputPropertyIsDocumentedAndRequiredFieldsDeclared(t *testing.T) {
 		"search_contacts":     {"query"},
 		"get_message_context": {"message_id"},
 		"download_media":      {"message_id"},
+		"upload_outbox_file":  {"filename", "content_base64"},
 		"send_message":        {"recipient", "text"},
 		"send_file":           {"recipient", "path"},
 		"post_status":         {"path"},
@@ -677,4 +678,14 @@ func TestShowPairingQRReusesValidCodeAndStopsOncePaired(t *testing.T) {
 	if _, err := os.Stat(e.qrPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("PNG must be removed after pairing, stat err = %v", err)
 	}
+}
+
+func TestUploadAvailableWithoutSending(t *testing.T) {
+	e := newEnv(t, withSendDisabled, withAllowlist("+33611111111"))
+	tl := listTools(t, e)["upload_outbox_file"]
+	if tl == nil || tl.Annotations == nil || tl.Annotations.ReadOnlyHint || tl.Annotations.DestructiveHint == nil || *tl.Annotations.DestructiveHint || tl.Annotations.OpenWorldHint == nil || *tl.Annotations.OpenWorldHint {
+		t.Fatalf("annotations: %+v", tl)
+	}
+	e.ok("upload_outbox_file", map[string]any{"filename": "hello.txt", "content_base64": "aGVsbG8="})
+	e.assertNothingSent()
 }

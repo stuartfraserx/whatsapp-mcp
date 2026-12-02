@@ -243,6 +243,40 @@ func TestExtractContentText(t *testing.T) {
 	}
 }
 
+func TestExtractContentContacts(t *testing.T) {
+	contact := func(name, vcard string) *waE2E.ContactMessage {
+		return &waE2E.ContactMessage{DisplayName: proto.String(name), Vcard: proto.String(vcard)}
+	}
+	single := func(name, vcard string) *waE2E.Message {
+		return &waE2E.Message{ContactMessage: contact(name, vcard)}
+	}
+	tests := []struct {
+		name string
+		msg  *waE2E.Message
+		want string
+	}{
+		{"waid", single(" Juan Pérez ", "TEL;type=CELL;type=VOICE;waid=573001234567:+57 300 123 4567"), "Contacto compartido: Juan Pérez, +573001234567"},
+		{"no waid", single("Ana", "TEL:  +57 300 123 4567  "), "Contacto compartido: Ana, +57 300 123 4567"},
+		{"multiple and duplicate", single("Ana", "TEL;WAID=+57-300:formatted\nTEL: 123 \nTEL;waid=57300:other\nTEL;waid=none: fallback \nTEL:"), "Contacto compartido: Ana, +57300, 123, fallback"},
+		{"grouped tel", single("Ana", "item1.tEl;waid=123:456"), "Contacto compartido: Ana, +123"},
+		{"folded tel", single("Ana", "TEL;type=CELL;\r\n waid=123\n\t456:+1 23456"), "Contacto compartido: Ana, +123456"},
+		{"name only", single(" Ana ", "FN:Other Name"), "Contacto compartido: Ana"},
+		{"phones only", single("", "FN:Other Name\nTEL:123"), "Contacto compartido: 123"},
+		{"empty contact", single("", "FN:Other Name"), "Contacto compartido:"},
+		{"array", &waE2E.Message{ContactsArrayMessage: &waE2E.ContactsArrayMessage{DisplayName: proto.String("ignored"), Contacts: []*waE2E.ContactMessage{contact("Ana", "TEL:123"), contact("Bob", "TEL;waid=456:other")}}}, "Contacto compartido: Ana, 123\nContacto compartido: Bob, +456"},
+		{"empty array", &waE2E.Message{ContactsArrayMessage: &waE2E.ContactsArrayMessage{Contacts: []*waE2E.ContactMessage{nil}}}, "Contacto compartido:"},
+		{"ephemeral", &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: single("Ana", "TEL:123")}}, "Contacto compartido: Ana, 123"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text, media := extractContent(tt.msg)
+			if text != tt.want || media != nil {
+				t.Fatalf("extractContent = (%q, %v), want (%q, nil)", text, media, tt.want)
+			}
+		})
+	}
+}
+
 func TestExtractContentMediaKinds(t *testing.T) {
 	path, key, sha, encSHA, length := mediaFields()
 	tests := []struct {
@@ -612,6 +646,13 @@ func TestConvertMessage(t *testing.T) {
 			wantChat:   "33611111111@s.whatsapp.net",
 			wantSender: "33611111111@s.whatsapp.net",
 			wantMedia:  &wa.Media{Type: wa.MediaAudio, MimeType: "audio/ogg", DirectPath: path, MediaKey: key},
+		},
+		{
+			name: "contact is kept as text",
+			info: types.MessageInfo{ID: "contact", Timestamp: ts},
+			msg:  &waE2E.Message{ContactMessage: &waE2E.ContactMessage{DisplayName: proto.String("Ana"), Vcard: proto.String("TEL:123")}},
+			chat: pnAlice, sender: pnAlice, wantOK: true,
+			wantChat: "33611111111@s.whatsapp.net", wantSender: "33611111111@s.whatsapp.net", wantText: "Contacto compartido: Ana, 123",
 		},
 		{name: "empty message is dropped", info: types.MessageInfo{ID: "M6", Timestamp: ts}, msg: &waE2E.Message{}, chat: pnAlice, sender: pnAlice},
 		{

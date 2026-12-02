@@ -7,6 +7,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 	"slices"
+	"strings"
 
 	"github.com/fmflurry/whatsapp-mcp/internal/wa"
 )
@@ -191,11 +192,73 @@ func extractContent(msg *waE2E.Message) (string, *wa.Media) {
 			FileEncSHA256: m.GetFileEncSHA256(),
 			FileLength:    m.GetFileLength(),
 		}
+	case msg.GetContactMessage() != nil:
+		return sharedContactText(msg.GetContactMessage()), nil
+	case msg.GetContactsArrayMessage() != nil:
+		var contacts []string
+		for _, contact := range msg.GetContactsArrayMessage().GetContacts() {
+			if contact != nil {
+				contacts = append(contacts, sharedContactText(contact))
+			}
+		}
+		if len(contacts) == 0 {
+			return "Contacto compartido:", nil
+		}
+		return strings.Join(contacts, "\n"), nil
 	case msg.GetExtendedTextMessage() != nil:
 		return msg.GetExtendedTextMessage().GetText(), nil
 	default:
 		return msg.GetConversation(), nil
 	}
+}
+
+func sharedContactText(contact *waE2E.ContactMessage) string {
+	var parts []string
+	if name := strings.TrimSpace(contact.GetDisplayName()); name != "" {
+		parts = append(parts, name)
+	}
+	var phones []string
+	vcard := strings.ReplaceAll(contact.GetVcard(), "\r\n", "\n")
+	vcard = strings.ReplaceAll(vcard, "\n ", "")
+	vcard = strings.ReplaceAll(vcard, "\n\t", "")
+	for _, line := range strings.Split(vcard, "\n") {
+		header, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		fields := strings.Split(header, ";")
+		property := fields[0]
+		if i := strings.LastIndex(property, "."); i >= 0 {
+			property = property[i+1:]
+		}
+		if !strings.EqualFold(property, "TEL") {
+			continue
+		}
+		phone := strings.TrimSpace(value)
+		for _, param := range fields[1:] {
+			key, val, found := strings.Cut(param, "=")
+			if found && strings.EqualFold(key, "waid") {
+				var digits strings.Builder
+				for _, c := range val {
+					if c >= '0' && c <= '9' {
+						digits.WriteRune(c)
+					}
+				}
+				if digits.Len() > 0 {
+					phone = "+" + digits.String()
+				}
+				break
+			}
+		}
+		if phone != "" && !slices.Contains(phones, phone) {
+			phones = append(phones, phone)
+		}
+	}
+	parts = append(parts, phones...)
+	if len(parts) == 0 {
+		return "Contacto compartido:"
+	}
+	return "Contacto compartido: " + strings.Join(parts, ", ")
 }
 
 // editOf recognises an edit of an earlier message: a MESSAGE_EDIT protocol

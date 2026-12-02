@@ -22,6 +22,12 @@ type Config struct {
 	AllowedGroups       []string `json:"allowed_groups"`
 	DebounceSeconds     int      `json:"debounce_seconds"`
 	TextPreviewChars    int      `json:"text_preview_chars"`
+	// DMRecentOutgoingDays, when > 0, also wakes the webhook for inbound direct
+	// chats where this account's latest outgoing (from_me) message is at most
+	// that many days old. 0 disables the rule.
+	DMRecentOutgoingDays int `json:"dm_recent_outgoing_days"`
+	// DMAllowlistSeed seeds the runtime allowlist file only if it does not exist.
+	DMAllowlistSeed []string `json:"dm_allowlist_seed"`
 }
 
 // Load validates a private JSON file and applies delivery defaults.
@@ -53,6 +59,14 @@ func Load(path string) (Config, error) {
 	}
 	if c.TextPreviewChars == 0 {
 		c.TextPreviewChars = 280
+	}
+	if c.DMRecentOutgoingDays < 0 || c.DMRecentOutgoingDays > 365 {
+		return Config{}, errors.New("config limits out of range")
+	}
+	for _, s := range c.DMAllowlistSeed {
+		if _, ok := wa.NormalizePhone(s); !ok {
+			return Config{}, errors.New("invalid dm allowlist seed")
+		}
 	}
 	if c.DebounceSeconds < 1 || c.DebounceSeconds > 600 || c.TextPreviewChars < 0 || c.TextPreviewChars > 2000 {
 		return Config{}, errors.New("config limits out of range")

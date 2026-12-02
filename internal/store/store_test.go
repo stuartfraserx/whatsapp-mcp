@@ -1216,3 +1216,27 @@ func TestHistoryReplayPreservesMessageMutation(t *testing.T) {
 		t.Fatalf("replayed revoke: %+v %v", got, err)
 	}
 }
+
+func TestHasOutgoingSince(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := context.Background()
+	now := time.Now()
+	save := func(chat, id string, fromMe bool, ts time.Time) {
+		if err := st.SaveMessage(ctx, wa.Message{ID: id, ChatJID: chat, SenderJID: chat, Timestamp: ts, FromMe: fromMe, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("1@s.whatsapp.net", "a", true, now.Add(-3*24*time.Hour))
+	save("2@s.whatsapp.net", "b", true, now.Add(-9*24*time.Hour))
+	save("3@s.whatsapp.net", "c", false, now.Add(-time.Hour))
+	since := now.Add(-7 * 24 * time.Hour)
+	for jids, want := range map[string]bool{"1@s.whatsapp.net": true, "2@s.whatsapp.net": false, "3@s.whatsapp.net": false, "9@s.whatsapp.net": false} {
+		got, err := st.HasOutgoingSince(ctx, []string{jids}, since)
+		if err != nil || got != want {
+			t.Fatalf("%s got %v err %v want %v", jids, got, err, want)
+		}
+	}
+	if ok, _ := st.HasOutgoingSince(ctx, []string{"2@s.whatsapp.net", "1@s.whatsapp.net"}, since); !ok {
+		t.Fatal("multi jid")
+	}
+}

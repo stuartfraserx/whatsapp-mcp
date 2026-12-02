@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/fmflurry/whatsapp-mcp/internal/config"
+	"github.com/fmflurry/whatsapp-mcp/internal/datadir"
 	"github.com/fmflurry/whatsapp-mcp/internal/tools"
 )
 
@@ -98,13 +101,40 @@ func RunStdio(ctx context.Context, s *mcp.Server, in io.ReadCloser, out io.Write
 // with an unauthenticated GET /healthz. All other paths require a nonempty
 // bearer token. DNS-rebinding protection stays enabled.
 func NewHTTPHandler(s *mcp.Server, token string, connected ...func() bool) http.Handler {
+	return NewHTTPHandlerWithDir(s, token, "", connected...)
+}
+
+// NewHTTPHandlerWithDir also serves authenticated downloads from downloadDir.
+func NewHTTPHandlerWithDir(s *mcp.Server, token, downloadDir string, connected ...func() bool) http.Handler {
+	return NewHTTPHandlerWithRoutes(s, token, downloadDir, nil, connected...)
+}
+
+// NewHTTPHandlerWithRoutes also mounts extra bearer-authenticated routes
+// (exact path -> handler), e.g. the direct-chat allowlist API.
+func NewHTTPHandlerWithRoutes(s *mcp.Server, token, downloadDir string, routes map[string]http.Handler, connected ...func() bool) http.Handler {
 	var h http.Handler = mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return s },
 		&mcp.StreamableHTTPOptions{},
 	)
 	mux := http.NewServeMux()
 	mux.Handle(mcpPath, h)
-	authenticated := bearerAuth(mux, token)
+	downloads := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveDownload(w, r, downloadDir)
+	})
+	for path, h := range routes {
+		mux.Handle(path, h)
+	}
+	mux.Handle("/downloads", downloads)
+	mux.Handle("/downloads/", downloads)
+	// ServeMux cleans paths before routing, which would redirect unsafe names.
+	// Dispatch downloads first so they can be rejected without normalization.
+	authenticated := bearerAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/downloads" || strings.HasPrefix(r.URL.Path, "/downloads/") {
+			downloads.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}), token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
 			w.Header().Set("Content-Type", "application/json")
@@ -117,6 +147,53 @@ func NewHTTPHandler(s *mcp.Server, token string, connected ...func() bool) http.
 		}
 		authenticated.ServeHTTP(w, r)
 	})
+}
+
+func serveDownload(w http.ResponseWriter, r *http.Request, dir string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/downloads")
+	name = strings.TrimPrefix(name, "/")
+	path, err := datadir.SafeJoin(dir, name)
+	if err != nil || strings.Contains(name, "..") {
+		http.Error(w, "invalid filename", http.StatusBadRequest)
+		return
+	}
+	if dir == "" {
+		http.NotFound(w, r)
+		return
+	}
+	// Distinguish an escaping symlink from missing or non-regular files.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && !datadir.Within(dir, resolved) {
+		http.Error(w, "invalid filename", http.StatusBadRequest)
+		return
+	}
+	rootPath, rel, err := datadir.LocateInside(path, dir)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer root.Close()
+	file, err := root.Open(rel)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
 func bearerAuth(next http.Handler, token string) http.Handler {

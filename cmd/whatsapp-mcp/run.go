@@ -270,7 +270,7 @@ func openResources(ctx context.Context, cfg config.Config, log *slog.Logger, ter
 	if owner, ok := client.(interface{ SetInstanceOwner(bool) }); ok {
 		owner.SetInstanceOwner(true)
 	}
-	notifier, err := notify.New(ctx, notify.Options{ConfigPath: cfg.WebhookConfig, DataDir: cfg.DataDir, StartedAt: processStartedAt, Log: log, Resolve: func(ctx context.Context, m wa.Message) notify.Details {
+	notifier, err := notify.New(ctx, notify.Options{ConfigPath: cfg.WebhookConfig, DataDir: cfg.DataDir, StartedAt: processStartedAt, Log: log, RecentOutgoing: st.HasOutgoingSince, Resolve: func(ctx context.Context, m wa.Message) notify.Details {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		chat, sender, pn := tools.MessageNames(ctx, client, st, m)
@@ -424,7 +424,7 @@ func (e env) serve(ctx context.Context, args []string) error {
 			}
 		}
 		log.Info("listening on http://" + ln.Addr().String() + "/mcp")
-		err = server.Serve(ctx, ln, server.NewHTTPHandler(srv, httpToken, func() bool { return string(res.session.Status().State) == "connected" }))
+		err = server.Serve(ctx, ln, server.NewHTTPHandlerWithAllowlist(srv, httpToken, cfg.DownloadDir, res.notifier.Allowlist(), func() bool { return string(res.session.Status().State) == "connected" }))
 	default:
 		log.Info("serving MCP on stdio", "version", version)
 		err = server.RunStdio(ctx, srv, io.NopCloser(e.stdin), nopWriteCloser{e.stdout})

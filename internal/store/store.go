@@ -584,3 +584,27 @@ func (s *Store) MarkRevokedOwn(ctx context.Context, chat, id string, at time.Tim
 	}
 	return nil
 }
+
+// HasOutgoingSince reports whether any message sent by this account (from_me)
+// exists in one of chatJIDs with a timestamp at or after since.
+func (s *Store) HasOutgoingSince(ctx context.Context, chatJIDs []string, since time.Time) (bool, error) {
+	if len(chatJIDs) == 0 {
+		return false, nil
+	}
+	args := make([]any, 0, len(chatJIDs)+1)
+	args = append(args, timeToInt(since))
+	marks := make([]string, len(chatJIDs))
+	for i, j := range chatJIDs {
+		marks[i] = "?"
+		args = append(args, j)
+	}
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM messages WHERE from_me = 1 AND ts >= ? AND chat_jid IN (`+strings.Join(marks, ",")+`) LIMIT 1`, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("query outgoing: %w", err)
+	}
+	return true, nil
+}

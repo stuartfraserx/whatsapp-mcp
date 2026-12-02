@@ -48,6 +48,11 @@ type Options struct {
 	Clock               Clock
 	Resolve             func(context.Context, wa.Message) Details
 	QueueSize           int
+	// RecentOutgoing reports whether this account sent a message (from_me) to
+	// any of chatJIDs at or after since. Used by the dm_recent_outgoing_days rule.
+	RecentOutgoing func(ctx context.Context, chatJIDs []string, since time.Time) (bool, error)
+	// AllowlistPath overrides DataDir/dm_allowlist.json.
+	AllowlistPath string
 }
 
 // Status contains only counters and safe configuration metadata.
@@ -82,6 +87,9 @@ type Payload struct {
 	MediaType   string `json:"media_type"`
 	Count       int    `json:"count"`
 	AccountJID  string `json:"account_jid"`
+	// DMReason is set only when a direct chat matched the extra DM rules:
+	// "allowlist" or "recent_outgoing".
+	DMReason string `json:"dm_reason,omitempty"`
 }
 
 type delivery struct {
@@ -110,6 +118,7 @@ type Notifier struct {
 	workers    sync.WaitGroup
 	http       *http.Client
 	stamp      string
+	allow      *Allowlist
 }
 
 // New starts workers only when a configuration path is supplied.
@@ -124,6 +133,20 @@ func New(ctx context.Context, o Options) (*Notifier, error) {
 		o.StartedAt = o.Clock.Now()
 	}
 	n := &Notifier{o: o, done: make(chan struct{}), status: Status{Configured: o.ConfigPath != "", Ignored: map[string]uint64{}}}
+	allowPath := o.AllowlistPath
+	if allowPath == "" {
+		allowPath = filepath.Join(o.DataDir, AllowlistFile)
+	}
+	var seed []string
+	if o.ConfigPath != "" {
+		if c, err := Load(o.ConfigPath); err == nil {
+			seed = c.DMAllowlistSeed
+		}
+	}
+	var err error
+	if n.allow, err = NewAllowlist(allowPath, seed); err != nil {
+		return nil, err
+	}
 	if o.ConfigPath == "" {
 		close(n.done)
 		return n, nil
@@ -200,6 +223,9 @@ func (n *Notifier) Submit(m wa.Message) {
 		n.dropped.Add(1)
 	}
 }
+
+// Allowlist returns the runtime-editable direct-chat allowlist (never nil).
+func (n *Notifier) Allowlist() *Allowlist { return n.allow }
 
 func (n *Notifier) Status() Status {
 	n.mu.Lock()
@@ -306,13 +332,16 @@ func (n *Notifier) accept(ctx context.Context, m wa.Message, chats map[string]*p
 	if n.o.Resolve != nil {
 		details = n.o.Resolve(ctx, m)
 	}
+	dmReason := ""
 	if !c.allowed(m, func(j string) string { return details.PN[j] }) {
 		if wa.IsGroup(m.ChatJID) {
 			n.ignore("group_not_allowed")
-		} else {
-			n.ignore("sender_not_allowed")
+			return
 		}
-		return
+		if dmReason = n.directMatch(ctx, c, m, details.PN); dmReason == "" {
+			n.ignore("sender_not_allowed")
+			return
+		}
 	}
 	if _, ok := chats[m.ChatJID]; !ok && len(chats) >= cap(n.input) {
 		n.dropped.Add(1)
@@ -337,7 +366,7 @@ func (n *Notifier) accept(ctx context.Context, m wa.Message, chats map[string]*p
 	if len(text) > c.TextPreviewChars {
 		text = text[:c.TextPreviewChars]
 	}
-	p := Payload{Event: "whatsapp.message", ChatJID: m.ChatJID, ChatName: details.ChatName, IsGroup: wa.IsGroup(m.ChatJID), SenderJID: m.SenderJID, SenderName: details.SenderName, MessageID: m.ID, TS: m.Timestamp.UTC().Format(time.RFC3339), TextPreview: string(text), AccountJID: details.AccountJID, Count: 1}
+	p := Payload{Event: "whatsapp.message", ChatJID: m.ChatJID, ChatName: details.ChatName, IsGroup: wa.IsGroup(m.ChatJID), SenderJID: m.SenderJID, SenderName: details.SenderName, MessageID: m.ID, TS: m.Timestamp.UTC().Format(time.RFC3339), TextPreview: string(text), AccountJID: details.AccountJID, Count: 1, DMReason: dmReason}
 	if m.Media != nil {
 		p.MediaType = string(m.Media.Type)
 	}
@@ -350,6 +379,47 @@ func (n *Notifier) accept(ctx context.Context, m wa.Message, chats map[string]*p
 	n.mu.Lock()
 	n.status.PendingChats = len(chats)
 	n.mu.Unlock()
+}
+
+// directMatch applies the extra direct-chat rules (runtime allowlist, then the
+// recent-outgoing rule) to a non-group message already rejected by allowed_senders.
+func (n *Notifier) directMatch(ctx context.Context, c Config, m wa.Message, pn map[string]string) string {
+	if wa.Server(m.ChatJID) != wa.ServerUser && wa.Server(m.ChatJID) != wa.ServerLID {
+		return ""
+	}
+	// All identities of this chat: its own JID plus the LID<->PN counterparts.
+	jids := []string{m.ChatJID}
+	phone := ""
+	if d, ok := digits(m.ChatJID); ok {
+		if wa.Server(m.ChatJID) == wa.ServerUser {
+			phone = d
+		} else if p, ok := digits(pn[m.ChatJID]); ok && pn[m.ChatJID] != "" {
+			phone = p
+			jids = append(jids, wa.UserJID(p))
+		}
+	}
+	if phone != "" && wa.Server(m.ChatJID) == wa.ServerUser {
+		for lid, p := range pn {
+			if d, ok := digits(p); ok && d == phone {
+				jids = append(jids, lid)
+			}
+		}
+	}
+	if phone != "" && n.allow.Contains(phone) {
+		return "allowlist"
+	}
+	if c.DMRecentOutgoingDays > 0 && n.o.RecentOutgoing != nil {
+		since := n.o.Clock.Now().Add(-time.Duration(c.DMRecentOutgoingDays) * 24 * time.Hour)
+		ok, err := n.o.RecentOutgoing(ctx, jids, since)
+		if err != nil {
+			n.o.Log.Warn("recent outgoing lookup failed")
+			return ""
+		}
+		if ok {
+			return "recent_outgoing"
+		}
+	}
+	return ""
 }
 
 func (n *Notifier) current(d delivery) bool {

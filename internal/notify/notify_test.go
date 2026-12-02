@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -410,5 +411,30 @@ func TestWrittenPOSTTimeoutDoesNotRetry(t *testing.T) {
 	clock.Advance(time.Minute)
 	if n.Status().Retried != 0 || calls.Load() != 1 {
 		t.Fatalf("ambiguous POST retried: calls=%d status=%+v", calls.Load(), n.Status())
+	}
+}
+
+func TestMediaOnlyDocumentFiresWithFileName(t *testing.T) {
+	n, clock, _, received := newTestNotifier(t, nil)
+	m := message(clock, "pdf")
+	m.Text = ""
+	m.Media = &wa.Media{Type: wa.MediaDocument, FileName: "SOAT MXR415.pdf"}
+	n.Submit(m)
+	eventually(t, func() bool { return n.Status().PendingChats == 1 })
+	clock.Advance(time.Second)
+	eventually(t, func() bool { return n.Status().Sent == 1 })
+	p := <-received
+	if p.MediaType != "document" || p.FileName != "SOAT MXR415.pdf" || p.TextPreview != "" || p.MessageID != "pdf" {
+		t.Fatalf("payload %+v", p)
+	}
+}
+
+func TestPayloadOmitsEmptyFileName(t *testing.T) {
+	b, err := json.Marshal(Payload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "file_name") {
+		t.Fatalf("empty file_name must be omitted: %s", b)
 	}
 }

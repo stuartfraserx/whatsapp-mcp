@@ -85,6 +85,7 @@ type Payload struct {
 	TS          string `json:"ts"`
 	TextPreview string `json:"text_preview"`
 	MediaType   string `json:"media_type"`
+	FileName    string `json:"file_name,omitempty"`
 	Count       int    `json:"count"`
 	AccountJID  string `json:"account_jid"`
 	// DMReason is set only when a direct chat matched the extra DM rules:
@@ -369,6 +370,7 @@ func (n *Notifier) accept(ctx context.Context, m wa.Message, chats map[string]*p
 	p := Payload{Event: "whatsapp.message", ChatJID: m.ChatJID, ChatName: details.ChatName, IsGroup: wa.IsGroup(m.ChatJID), SenderJID: m.SenderJID, SenderName: details.SenderName, MessageID: m.ID, TS: m.Timestamp.UTC().Format(time.RFC3339), TextPreview: string(text), AccountJID: details.AccountJID, Count: 1, DMReason: dmReason}
 	if m.Media != nil {
 		p.MediaType = string(m.Media.Type)
+		p.FileName = m.Media.FileName
 	}
 	if prev := chats[m.ChatJID]; prev != nil {
 		p.Count = prev.payload.Count + 1

@@ -30,6 +30,9 @@ const (
 	mcpPath           = "/mcp"
 	readHeaderTimeout = 10 * time.Second
 	shutdownTimeout   = 5 * time.Second
+
+	// The authenticated endpoint supports 64 MiB uploads encoded as base64.
+	maxMCPRequestBodyBytes = 96 << 20
 )
 
 const instructions = "Reads and sends messages on the user's personal WhatsApp account. " +
@@ -114,7 +117,7 @@ func NewHTTPHandlerWithDir(s *mcp.Server, token, downloadDir string, connected .
 func NewHTTPHandlerWithRoutes(s *mcp.Server, token, downloadDir string, routes map[string]http.Handler, connected ...func() bool) http.Handler {
 	var h http.Handler = mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return s },
-		&mcp.StreamableHTTPOptions{},
+		&mcp.StreamableHTTPOptions{MaxRequestBodyBytes: maxMCPRequestBodyBytes},
 	)
 	mux := http.NewServeMux()
 	mux.Handle(mcpPath, h)

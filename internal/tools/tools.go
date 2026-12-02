@@ -48,6 +48,9 @@ type Deps struct {
 	// DownloadLimit overrides MaxDownloadBytes when positive.
 	DownloadLimit int64
 
+	// UploadLimit overrides the upload limit when positive (up to 64 MiB).
+	UploadLimit int64
+
 	RateInterval    time.Duration
 	RateHourly      int
 	AllowlistActive bool
@@ -55,6 +58,7 @@ type Deps struct {
 
 type handlers struct {
 	Deps
+	uploadMu   sync.Mutex
 	attemptsMu sync.Mutex
 	attempts   map[string]*attemptLock
 }
@@ -108,6 +112,8 @@ func Register(s *mcp.Server, d Deps) {
 			OpenWorldHint:   ptr(true),
 		},
 	}, h.showPairingQR)
+
+	mcp.AddTool(s, &mcp.Tool{Name: "upload_outbox_file", Title: "Upload outbox file", Description: "Write base64 content to a local outbox file, up to 64 MiB. Sends nothing to WhatsApp.", Annotations: &mcp.ToolAnnotations{Title: "Upload outbox file", DestructiveHint: ptr(false), OpenWorldHint: ptr(false)}}, h.uploadOutboxFile)
 
 	if !d.SendEnabled {
 		return

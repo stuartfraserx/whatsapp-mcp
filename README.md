@@ -921,3 +921,9 @@ The stdio proxy connects directly to the upstream, verifies TLS, and sends
 HTTPS is required except for HTTP URLs using literal loopback IP addresses.
 This mode does not take the instance lock, open local WhatsApp databases, or
 read or autostart a local daemon. HTTP serve mode is unaffected.
+
+### Restricted birthday greetings
+
+`send_birthday_greeting` is off by default. Set `WHATSAPP_MCP_BIRTHDAY_SEND_ENABLED=true` to enable it independently of `WHATSAPP_MCP_SEND_ENABLED`. It sends one explicitly requested greeting to an individual phone number or `@s.whatsapp.net` JID; names, groups and broadcasts are rejected. An optional `WHATSAPP_MCP_BIRTHDAY_ALLOWLIST` limits recipients (comma-separated phone numbers or JIDs).
+
+The required `message` is limited to 4096 characters, or 1024 with an image. Optionally attach one image (it is sent with `message` as the caption) using exactly one of: `image_url` (public https URL, downloaded by the server; refuses non-https, credentials, non-443 ports and non-public/private/loopback addresses; at most 16 MiB), `image_base64` (up to 16 MiB decoded), or `image_path` (a path on the server's own outbox/download directory, not on the caller's machine). Only JPEG, PNG and WebP content (checked by magic bytes) is accepted. An optional `idempotency_key` deduplicates retries for ten minutes. Independent limits are configured with `WHATSAPP_MCP_BIRTHDAY_MAX_PER_HOUR` (default 20, range 1–200), `WHATSAPP_MCP_BIRTHDAY_MAX_PER_RECIPIENT_DAY` (default 3, range 1–20), and `WHATSAPP_MCP_BIRTHDAY_MIN_INTERVAL` (default 5s, minimum 1s).

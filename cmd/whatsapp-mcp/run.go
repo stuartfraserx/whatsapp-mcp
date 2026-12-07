@@ -19,6 +19,7 @@ import (
 	"github.com/fmflurry/whatsapp-mcp/internal/config"
 	"github.com/fmflurry/whatsapp-mcp/internal/daemon"
 	"github.com/fmflurry/whatsapp-mcp/internal/datadir"
+	"github.com/fmflurry/whatsapp-mcp/internal/imagefetch"
 	"github.com/fmflurry/whatsapp-mcp/internal/instance"
 	"github.com/fmflurry/whatsapp-mcp/internal/notify"
 	"github.com/fmflurry/whatsapp-mcp/internal/qr"
@@ -340,6 +341,10 @@ func (e env) serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return usageError{err}
 	}
+	birthdayAllowlist, err := sendpolicy.ParseAllowlist(cfg.BirthdayAllowlist)
+	if err != nil {
+		return usageError{err}
+	}
 	var httpToken string
 	if cfg.Transport == config.TransportHTTP {
 		if httpToken, err = resolveHTTPToken(cfg, log); err != nil {
@@ -374,6 +379,8 @@ func (e env) serve(ctx context.Context, args []string) error {
 			Allowlist: allowlist,
 			Limiter:   ratelimit.New(cfg.RateInterval, cfg.RateHourly, ratelimit.SystemClock{}),
 		},
+		BirthdaySendEnabled: cfg.BirthdaySendEnabled, ImageFetcher: imagefetch.Fetch, BirthdayAllowlist: birthdayAllowlist,
+		BirthdayMaxPerHour: cfg.BirthdayMaxPerHour, BirthdayMaxPerRecipientPerDay: cfg.BirthdayMaxPerRecipientPerDay, BirthdayMinInterval: cfg.BirthdayMinInterval,
 		SendEnabled:     cfg.SendEnabled,
 		DataDir:         cfg.DataDir,
 		DownloadDir:     cfg.DownloadDir,

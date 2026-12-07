@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/fmflurry/whatsapp-mcp/internal/imagefetch"
 	"github.com/fmflurry/whatsapp-mcp/internal/qr"
 	"github.com/fmflurry/whatsapp-mcp/internal/ratelimit"
 	"github.com/fmflurry/whatsapp-mcp/internal/sendpolicy"
@@ -56,6 +57,12 @@ func (c *fakeClock) Advance(d time.Duration) {
 }
 
 type options struct {
+	birthdayEnabled   bool
+	birthdayAllow     []string
+	birthdayHour      int
+	birthdayDay       int
+	birthdayInterval  time.Duration
+	imageFetcher      imagefetch.Fetcher
 	sendDisabled      bool
 	noPolicy          bool
 	policyOff         bool
@@ -129,6 +136,10 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 	}
 	e.sess = session.New(session.Options{Client: e.fake, Store: st, QR: presenter, Clock: e.clock})
 
+	birthdayAllow, err := sendpolicy.ParseAllowlist(opts.birthdayAllow)
+	if err != nil {
+		t.Fatalf("ParseAllowlist: %v", err)
+	}
 	allow, err := sendpolicy.ParseAllowlist(opts.allowlist)
 	if err != nil {
 		t.Fatalf("ParseAllowlist: %v", err)
@@ -149,18 +160,24 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test-server", Version: "0"}, nil)
 	tools.Register(srv, tools.Deps{
-		Now:           e.clock.Now,
-		Client:        e.fake,
-		Store:         st,
-		Session:       e.sess,
-		Policy:        policy,
-		SendEnabled:   !opts.sendDisabled,
-		DataDir:       root,
-		DownloadDir:   deliveryDir,
-		DownloadLimit: opts.downloadLimit,
-		OutboxDir:     e.outbox,
-		RateInterval:  opts.interval,
-		RateHourly:    opts.hourly,
+		Now:                           e.clock.Now,
+		Client:                        e.fake,
+		Store:                         st,
+		Session:                       e.sess,
+		Policy:                        policy,
+		SendEnabled:                   !opts.sendDisabled,
+		BirthdaySendEnabled:           opts.birthdayEnabled,
+		BirthdayAllowlist:             birthdayAllow,
+		BirthdayMaxPerHour:            opts.birthdayHour,
+		BirthdayMaxPerRecipientPerDay: opts.birthdayDay,
+		BirthdayMinInterval:           opts.birthdayInterval,
+		ImageFetcher:                  opts.imageFetcher,
+		DataDir:                       root,
+		DownloadDir:                   deliveryDir,
+		DownloadLimit:                 opts.downloadLimit,
+		OutboxDir:                     e.outbox,
+		RateInterval:                  opts.interval,
+		RateHourly:                    opts.hourly,
 	})
 
 	ctx := context.Background()

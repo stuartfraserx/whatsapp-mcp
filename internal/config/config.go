@@ -36,39 +36,48 @@ const (
 
 // Environment variable names.
 const (
-	EnvDataDir            = "WHATSAPP_MCP_DATA_DIR"
-	EnvDownloadDir        = "WHATSAPP_MCP_DOWNLOAD_DIR"
-	EnvOutboxDir          = "WHATSAPP_MCP_OUTBOX_DIR"
-	EnvTransport          = "WHATSAPP_MCP_TRANSPORT"
-	EnvHTTPPortFallback   = "WHATSAPP_MCP_HTTP_PORT_FALLBACK"
-	EnvHTTPAddr           = "WHATSAPP_MCP_HTTP_ADDR"
-	EnvHTTPToken          = "WHATSAPP_MCP_HTTP_TOKEN"
-	EnvHTTPTokenFil       = "WHATSAPP_MCP_HTTP_TOKEN_FILE"
-	EnvHTTPNoAuth         = "WHATSAPP_MCP_HTTP_NO_AUTH"
-	EnvSendEnabled        = "WHATSAPP_MCP_SEND_ENABLED"
-	EnvAllowlist          = "WHATSAPP_MCP_ALLOWLIST"
-	EnvSendTimeout        = "WHATSAPP_MCP_SEND_TIMEOUT"
-	EnvRateInterval       = "WHATSAPP_MCP_RATE_INTERVAL"
-	EnvRateHourly         = "WHATSAPP_MCP_RATE_HOURLY"
-	EnvLogLevel           = "WHATSAPP_MCP_LOG_LEVEL"
-	EnvWebhookConfig      = "WHATSAPP_MCP_WEBHOOK_CONFIG"
-	EnvDaemonStartCommand = "WHATSAPP_MCP_DAEMON_START_COMMAND"
+	EnvDataDir                    = "WHATSAPP_MCP_DATA_DIR"
+	EnvDownloadDir                = "WHATSAPP_MCP_DOWNLOAD_DIR"
+	EnvOutboxDir                  = "WHATSAPP_MCP_OUTBOX_DIR"
+	EnvTransport                  = "WHATSAPP_MCP_TRANSPORT"
+	EnvHTTPPortFallback           = "WHATSAPP_MCP_HTTP_PORT_FALLBACK"
+	EnvHTTPAddr                   = "WHATSAPP_MCP_HTTP_ADDR"
+	EnvHTTPToken                  = "WHATSAPP_MCP_HTTP_TOKEN"
+	EnvHTTPTokenFil               = "WHATSAPP_MCP_HTTP_TOKEN_FILE"
+	EnvHTTPNoAuth                 = "WHATSAPP_MCP_HTTP_NO_AUTH"
+	EnvBirthdaySendEnabled        = "WHATSAPP_MCP_BIRTHDAY_SEND_ENABLED"
+	EnvBirthdayAllowlist          = "WHATSAPP_MCP_BIRTHDAY_ALLOWLIST"
+	EnvBirthdayMaxPerHour         = "WHATSAPP_MCP_BIRTHDAY_MAX_PER_HOUR"
+	EnvBirthdayMaxPerRecipientDay = "WHATSAPP_MCP_BIRTHDAY_MAX_PER_RECIPIENT_DAY"
+	EnvBirthdayMinInterval        = "WHATSAPP_MCP_BIRTHDAY_MIN_INTERVAL"
+	EnvSendEnabled                = "WHATSAPP_MCP_SEND_ENABLED"
+	EnvAllowlist                  = "WHATSAPP_MCP_ALLOWLIST"
+	EnvSendTimeout                = "WHATSAPP_MCP_SEND_TIMEOUT"
+	EnvRateInterval               = "WHATSAPP_MCP_RATE_INTERVAL"
+	EnvRateHourly                 = "WHATSAPP_MCP_RATE_HOURLY"
+	EnvLogLevel                   = "WHATSAPP_MCP_LOG_LEVEL"
+	EnvWebhookConfig              = "WHATSAPP_MCP_WEBHOOK_CONFIG"
+	EnvDaemonStartCommand         = "WHATSAPP_MCP_DAEMON_START_COMMAND"
 )
 
 // Config is the validated server configuration.
 type Config struct {
-	DataDir, DownloadDir, OutboxDir                  string
-	WebhookConfig, DaemonStartCommand, HTTPTokenFile string
-	Transport                                        Transport
-	HTTPAddr, HTTPToken                              string
-	HTTPPortFallback                                 int
-	HTTPNoAuth                                       bool
-	SendEnabled                                      bool
-	Allowlist                                        []string
-	SendTimeout                                      time.Duration
-	RateInterval                                     time.Duration
-	RateHourly                                       int
-	LogLevel                                         slog.Level
+	DataDir, DownloadDir, OutboxDir                   string
+	WebhookConfig, DaemonStartCommand, HTTPTokenFile  string
+	Transport                                         Transport
+	HTTPAddr, HTTPToken                               string
+	HTTPPortFallback                                  int
+	HTTPNoAuth                                        bool
+	SendEnabled                                       bool
+	BirthdaySendEnabled                               bool
+	BirthdayAllowlist                                 []string
+	BirthdayMaxPerHour, BirthdayMaxPerRecipientPerDay int
+	BirthdayMinInterval                               time.Duration
+	Allowlist                                         []string
+	SendTimeout                                       time.Duration
+	RateInterval                                      time.Duration
+	RateHourly                                        int
+	LogLevel                                          slog.Level
 }
 
 // ReadFile reads the HTTP token file. It is a variable so tests can replace it.
@@ -93,6 +102,39 @@ func Load(name string, args []string, lookup func(string) (string, bool), home s
 	}
 
 	dataDefault := envOr(EnvDataDir, filepath.Join(home, ".local", "share", "whatsapp-mcp"))
+
+	birthdayEnabled := false
+	if v, ok := env(EnvBirthdaySendEnabled); ok {
+		var err error
+		birthdayEnabled, err = strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: invalid boolean", EnvBirthdaySendEnabled)
+		}
+	}
+	birthdayHour, birthdayDay := 20, 3
+	for _, item := range []struct {
+		key    string
+		target *int
+	}{{EnvBirthdayMaxPerHour, &birthdayHour}, {EnvBirthdayMaxPerRecipientDay, &birthdayDay}} {
+		if v, ok := env(item.key); ok {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				return Config{}, fmt.Errorf("%s: invalid integer", item.key)
+			}
+			*item.target = n
+		}
+	}
+	birthdayInterval := 5 * time.Second
+	if v, ok := env(EnvBirthdayMinInterval); ok {
+		var err error
+		birthdayInterval, err = time.ParseDuration(strings.TrimSpace(v))
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: invalid duration", EnvBirthdayMinInterval)
+		}
+	}
+	if birthdayHour < 1 || birthdayHour > 200 || birthdayDay < 1 || birthdayDay > 20 || birthdayInterval < time.Second {
+		return Config{}, errors.New("invalid birthday send rate limits")
+	}
 
 	sendDefault := true
 	if v, ok := env(EnvSendEnabled); ok {
@@ -171,6 +213,9 @@ func Load(name string, args []string, lookup func(string) (string, bool), home s
 	}
 
 	cfg := Config{
+		BirthdaySendEnabled: birthdayEnabled,
+		BirthdayAllowlist:   splitList(envOr(EnvBirthdayAllowlist, "")),
+		BirthdayMaxPerHour:  birthdayHour, BirthdayMaxPerRecipientPerDay: birthdayDay, BirthdayMinInterval: birthdayInterval,
 		WebhookConfig:      *webhookConfig,
 		DaemonStartCommand: *daemonStart,
 		HTTPTokenFile:      envOr(EnvHTTPTokenFil, ""),

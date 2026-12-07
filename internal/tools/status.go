@@ -26,6 +26,7 @@ type connectionStatusOutput struct {
 	State                string        `json:"state"`
 	Paired               bool          `json:"paired"`
 	AccountJID           string        `json:"account_jid,omitempty"`
+	BirthdaySendEnabled  bool          `json:"birthday_send_enabled"`
 	SendEnabled          bool          `json:"send_enabled"`
 	AllowlistActive      bool          `json:"allowlist_active"`
 	RateIntervalSeconds  float64       `json:"rate_interval_seconds,omitempty"`
@@ -123,6 +124,7 @@ func (h *handlers) connectionStatus(ctx context.Context, _ *mcp.CallToolRequest,
 		Paired:               st.Paired,
 		AccountJID:           st.AccountJID,
 		SendEnabled:          h.SendEnabled,
+		BirthdaySendEnabled:  h.BirthdaySendEnabled,
 		AllowlistActive:      h.AllowlistActive || (h.Policy != nil && !h.Policy.Allowlist.Empty()),
 	}
 	if h.Notifier != nil {

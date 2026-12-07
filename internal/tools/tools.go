@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/fmflurry/whatsapp-mcp/internal/imagefetch"
 	"github.com/fmflurry/whatsapp-mcp/internal/notify"
 	"github.com/fmflurry/whatsapp-mcp/internal/sendpolicy"
 	"github.com/fmflurry/whatsapp-mcp/internal/session"
@@ -38,12 +39,18 @@ type Deps struct {
 	Policy   *sendpolicy.Policy
 
 	// Now overrides the clock used for edit and revoke windows.
-	Now         func() time.Time
-	SendEnabled bool
-	DataDir     string
-	DownloadDir string
-	OutboxDir   string
-	Log         *slog.Logger
+	Now                                               func() time.Time
+	SendEnabled                                       bool
+	BirthdaySendEnabled                               bool
+	BirthdayAllowlist                                 sendpolicy.Allowlist
+	BirthdayMaxPerHour, BirthdayMaxPerRecipientPerDay int
+	BirthdayMinInterval                               time.Duration
+	// ImageFetcher downloads image_url for send_birthday_greeting; nil disables image_url.
+	ImageFetcher imagefetch.Fetcher
+	DataDir      string
+	DownloadDir  string
+	OutboxDir    string
+	Log          *slog.Logger
 
 	// DownloadLimit overrides MaxDownloadBytes when positive.
 	DownloadLimit int64
@@ -58,9 +65,12 @@ type Deps struct {
 
 type handlers struct {
 	Deps
-	uploadMu   sync.Mutex
-	attemptsMu sync.Mutex
-	attempts   map[string]*attemptLock
+	birthdayMu    sync.Mutex
+	birthdaySlots []birthdaySlot
+	birthdayNext  uint64
+	uploadMu      sync.Mutex
+	attemptsMu    sync.Mutex
+	attempts      map[string]*attemptLock
 }
 
 // Register adds the tools to s. The send tools are registered only when
@@ -115,6 +125,9 @@ func Register(s *mcp.Server, d Deps) {
 
 	mcp.AddTool(s, &mcp.Tool{Name: "upload_outbox_file", Title: "Upload outbox file", Description: "Write base64 content to a local outbox file, up to 64 MiB. Sends nothing to WhatsApp.", Annotations: &mcp.ToolAnnotations{Title: "Upload outbox file", DestructiveHint: ptr(false), OpenWorldHint: ptr(false)}}, h.uploadOutboxFile)
 
+	if d.BirthdaySendEnabled {
+		mcp.AddTool(s, sendTool("send_birthday_greeting", "Send birthday greeting", "Send one birthday greeting to one individual WhatsApp contact. "+sendWarning), h.sendBirthday)
+	}
 	if !d.SendEnabled {
 		return
 	}

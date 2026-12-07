@@ -685,3 +685,19 @@ func TestSendTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestBirthdayConfig(t *testing.T) {
+	cfg := mustLoad(t, nil)
+	if cfg.BirthdaySendEnabled || cfg.BirthdayMaxPerHour != 20 || cfg.BirthdayMaxPerRecipientPerDay != 3 || cfg.BirthdayMinInterval != 5*time.Second {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+	cfg = mustLoad(t, map[string]string{config.EnvBirthdaySendEnabled: "true", config.EnvBirthdayMaxPerHour: "7", config.EnvBirthdayMaxPerRecipientDay: "2", config.EnvBirthdayMinInterval: "2s", config.EnvBirthdayAllowlist: "15551234567, 15557654321"})
+	if !cfg.BirthdaySendEnabled || cfg.BirthdayMaxPerHour != 7 || cfg.BirthdayMaxPerRecipientPerDay != 2 || cfg.BirthdayMinInterval != 2*time.Second || len(cfg.BirthdayAllowlist) != 2 {
+		t.Fatal("invalid parsed values")
+	}
+	for _, pair := range [][2]string{{config.EnvBirthdaySendEnabled, "x"}, {config.EnvBirthdayMaxPerHour, "0"}, {config.EnvBirthdayMaxPerHour, "201"}, {config.EnvBirthdayMaxPerRecipientDay, "21"}, {config.EnvBirthdayMaxPerRecipientDay, "x"}, {config.EnvBirthdayMinInterval, "500ms"}, {config.EnvBirthdayMinInterval, "x"}} {
+		if _, err := load(t, map[string]string{pair[0]: pair[1]}); err == nil {
+			t.Errorf("accepted %s=%s", pair[0], pair[1])
+		}
+	}
+}
